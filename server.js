@@ -39,7 +39,11 @@ const pool = new Pool({
 
 app.use(cors());
 app.use(express.json({ limit: '8mb' }));
-app.use(express.static(path.join(__dirname)));
+app.use('/src', express.static(path.join(__dirname, 'src')));
+app.use('/assets', express.static(path.join(__dirname, 'assets')));
+app.use('/public', express.static(path.join(__dirname, 'public')));
+app.get('/', (_req, res) => res.sendFile(path.join(__dirname, 'index.html')));
+app.get('/index.html', (_req, res) => res.sendFile(path.join(__dirname, 'index.html')));
 
 // =============================================
 //  HELPERS & AUTH MIDDLEWARE
@@ -376,8 +380,8 @@ app.post('/api/claims', requireAuth, async (req, res) => {
   const client = await pool.connect();
   try {
     const { itemId, proof, phone } = req.body;
-    if (!itemId || !proof || proof.trim().length < 10) {
-      return res.status(400).json({ error: 'Item ID and proof of ownership are required.' });
+    if (!itemId || !proof || proof.trim().length < 15) {
+      return res.status(400).json({ error: 'Item ID and proof of ownership (at least 15 characters) are required.' });
     }
 
     await client.query('BEGIN');
@@ -386,6 +390,14 @@ app.post('/api/claims', requireAuth, async (req, res) => {
     if (!itemRows.length) {
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Item not found' });
+    }
+    if (itemRows[0].type !== 'Found') {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Claims can only be submitted on Found items.' });
+    }
+    if (itemRows[0].reported_by === req.user.id) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'You cannot claim your own reported item.' });
     }
     if (itemRows[0].status === 'Returned') {
       await client.query('ROLLBACK');

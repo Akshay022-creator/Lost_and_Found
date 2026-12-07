@@ -284,6 +284,7 @@ function showPage(page) {
   currentPage = page;
 
   document.getElementById('navLinks')?.classList.remove('open');
+  clearAuthErrors();
 
   if (page === 'home') renderHome();
   if (page === 'browse') renderBrowse();
@@ -304,6 +305,7 @@ document.getElementById('hamburger')?.addEventListener('click', () => {
 // =============================================
 async function login(e) {
   e.preventDefault();
+  clearAuthErrors();
   const email = document.getElementById('loginEmail').value.trim();
   const password = document.getElementById('loginPassword').value;
 
@@ -340,6 +342,7 @@ async function login(e) {
 
 async function register(e) {
   e.preventDefault();
+  clearAuthErrors();
   const name = document.getElementById('regName').value.trim();
   const email = document.getElementById('regEmail').value.trim();
   const dept = document.getElementById('regDept').value;
@@ -413,6 +416,13 @@ function updateNavAuth(user) {
 function togglePwd(id) {
   const inp = document.getElementById(id);
   inp.type = inp.type === 'password' ? 'text' : 'password';
+}
+
+function clearAuthErrors() {
+  ['loginError', 'regError'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) { el.style.display = 'none'; el.textContent = ''; }
+  });
 }
 
 function showError(id, msg) {
@@ -663,7 +673,7 @@ function showDetail(id) {
               <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:.5rem;">
                 <div>
                   <strong>Claimant: ${escHtml(c.userName)}</strong>
-                  ${c.phone ? `<div style="font-size:.85rem; color:var(--text-muted); margin-top:2px;">📞 Phone: <a href="tel:${c.phone}">${c.phone}</a> &nbsp;|&nbsp; <a href="https://api.whatsapp.com/send?phone=${c.phone}&text=Hi,%20regarding%20your%20claim%20on%20${encodeURIComponent(item.name)}" target="_blank" style="color:#25D366; font-weight:700;">💬 WhatsApp</a></div>` : ''}
+                  ${c.phone ? `<div style="font-size:.85rem; color:var(--text-muted); margin-top:2px;">📞 Phone: <a href="tel:${escHtml(c.phone)}">${escHtml(c.phone)}</a> &nbsp;|&nbsp; <a href="https://api.whatsapp.com/send?phone=${formatWhatsAppPhone(c.phone)}&text=Hi,%20regarding%20your%20claim%20on%20${encodeURIComponent(item.name)}" target="_blank" style="color:#25D366; font-weight:700;">💬 WhatsApp</a></div>` : ''}
                 </div>
                 <span class="status-badge status-${c.status.toLowerCase()}">${c.status}</span>
               </div>
@@ -869,9 +879,7 @@ async function submitReport(e) {
         }),
       });
       await syncFromBackend();
-      document.getElementById('reportForm').reset();
-      removePhoto();
-      setReportType('Lost');
+      resetReportForm(user);
       showToast('Item saved to PostgreSQL database! 🎉', 'success');
       showPage('browse');
       return;
@@ -891,12 +899,20 @@ async function submitReport(e) {
   items.unshift(newItem);
   setStore(KEYS.items, items);
 
-  document.getElementById('reportForm').reset();
-  removePhoto();
-  setReportType('Lost');
+  resetReportForm(user);
 
   showToast('Item successfully logged in campus records! 🎉', 'success');
   showPage('browse');
+}
+
+function resetReportForm(user) {
+  document.getElementById('reportForm')?.reset();
+  removePhoto();
+  setReportType('Lost');
+  const dateInp = document.getElementById('itemDate');
+  if (dateInp) dateInp.value = today();
+  const contactField = document.getElementById('itemContact');
+  if (contactField && user?.email) contactField.value = user.email;
 }
 
 // =============================================
@@ -1037,11 +1053,12 @@ function renderMyClaims() {
   const user = getCurrentUser();
   if (!user) { showPage('login'); return; }
 
-  const claims = getStore(KEYS.claims).filter(c => c.userId === user.id);
+  const allClaims = getStore(KEYS.claims);
+  const myClaims = allClaims.filter(c => c.userId === user.id);
   const items = getStore(KEYS.items);
   const el = document.getElementById('myClaimsContent');
 
-  if (!claims.length) {
+  if (!myClaims.length) {
     el.innerHTML = `<div class="empty-state">
       <div class="empty-icon">📭</div>
       <h3>No submitted claims</h3>
@@ -1049,7 +1066,7 @@ function renderMyClaims() {
       <button class="btn btn-primary" onclick="showPage('browse')">Browse Campus Items</button>
     </div>`;
   } else {
-    el.innerHTML = claims.map(c => {
+    el.innerHTML = myClaims.map(c => {
       const item = items.find(i => i.id === c.itemId);
       const statusCls = { Pending: 'status-pending', Approved: 'status-approved', Rejected: 'status-rejected' }[c.status] || '';
       const feedbackMessage = c.status === 'Rejected'
@@ -1086,7 +1103,7 @@ function renderMyClaims() {
       repEl.innerHTML = `
         <div class="items-grid">
           ${myReports.map(item => {
-            const pendingClaimsCount = claims.filter(c => c.itemId === item.id && c.status === 'Pending').length;
+            const pendingClaimsCount = allClaims.filter(c => c.itemId === item.id && c.status === 'Pending').length;
             const badgeHtml = pendingClaimsCount > 0
               ? `<div style="background:#fef3c7; border:1px solid #f59e0b; color:#92400e; padding:.4rem .8rem; border-radius:6px; font-size:.82rem; font-weight:700; margin-top:.5rem;">🔔 ${pendingClaimsCount} Pending Claim to Review! Click to check proof.</div>`
               : '';
@@ -1554,6 +1571,10 @@ function formatDate(d) {
 function escHtml(str) {
   if (!str) return '';
   return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+function formatWhatsAppPhone(phone) {
+  const digits = String(phone || '').replace(/\D/g, '');
+  return digits.length === 10 ? `91${digits}` : digits;
 }
 
 // =============================================

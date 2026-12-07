@@ -1455,6 +1455,36 @@ a:hover { text-decoration: underline; }
 .db-online { background: rgba(16,185,129,.18); color: #34d399; border: 1px solid rgba(16,185,129,.4); }
 .db-offline { background: rgba(148,163,184,.15); color: #94a3b8; border: 1px solid rgba(148,163,184,.3); }
 
+/* ============ FORM ERRORS, OPTIONAL & EMPTY STATES ============ */
+.optional { color: var(--text-light); font-weight: 400; font-size: .82rem; }
+.form-error {
+  background: #fee2e2;
+  color: #991b1b;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  padding: .75rem 1rem;
+  font-size: .88rem;
+  font-weight: 600;
+  margin-bottom: .75rem;
+}
+[data-theme="dark"] .form-error {
+  background: rgba(127,29,29,.35);
+  color: #fca5a5;
+  border-color: #7f1d1d;
+}
+.empty-state {
+  text-align: center;
+  padding: 4rem 1.5rem;
+  color: var(--text-muted);
+  background: var(--surface);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-lg);
+  margin: 1rem 0 2.5rem;
+}
+.empty-icon { font-size: 3.75rem; margin-bottom: .75rem; }
+.empty-state h3 { font-size: 1.3rem; color: var(--text); margin-bottom: .4rem; }
+.empty-state p { margin-bottom: 1.25rem; font-size: .92rem; }
+
 /* ============ PRINT STYLES ============ */
 @media print {
   body * { visibility: hidden; }
