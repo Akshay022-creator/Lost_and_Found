@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Campus Lost & Found — Community Recovery Portal</title>
+  <meta name="api-url" content="" />
   <link rel="stylesheet" href="src/style.css" />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔍</text></svg>" />
 </head>
@@ -736,7 +737,10 @@
 
     <div class="footer-bottom">
       <div>&copy; 2026 Campus Lost &amp; Found Portal. All rights reserved.</div>
-      <div class="footer-sdg-tag">Manning UN Sustainable Development Goals: SDG 11 &amp; SDG 16</div>
+      <div style="display:flex; align-items:center; gap:.75rem; flex-wrap:wrap;">
+        <span id="dbStatusBadge" class="db-badge db-offline">💾 Local Demo</span>
+        <div class="footer-sdg-tag">Manning UN Sustainable Development Goals: SDG 11 &amp; SDG 16</div>
+      </div>
     </div>
   </div>
 </footer>

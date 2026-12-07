@@ -1,32 +1,128 @@
 /* =============================================
    Campus Lost & Found — app.js
-   Full Application Logic + Smart Match & Handover
+   PostgreSQL API Client + Offline Fallback
    ============================================= */
 
 'use strict';
 
 // =============================================
-//  STORAGE & KEYS (V2 - Clean Campus Schema)
+//  API & STORAGE CONFIGURATION
 // =============================================
+const API_BASE = (() => {
+  if (typeof window !== 'undefined' && window.CAMPUS_API_URL) {
+    return window.CAMPUS_API_URL.replace(/\/$/, '');
+  }
+  const meta = document.querySelector('meta[name="api-url"]')?.content?.trim();
+  if (meta) return meta.replace(/\/$/, '');
+  if (window.location.protocol === 'file:' || window.location.hostname.endsWith('github.io')) {
+    return '';
+  }
+  return '';
+})();
+
 const KEYS = {
   users: 'campus_lf_users_v2',
   items: 'campus_lf_items_v2',
   claims: 'campus_lf_claims_v2',
   currentUser: 'campus_lf_user_v2',
+  token: 'campus_lf_token_v2',
   theme: 'campus_lf_theme',
 };
 
-function getStore(key) {
+const STATE = {
+  backendConnected: false,
+  users: [],
+  items: [],
+  claims: [],
+};
+
+function getLocalStore(key) {
   try { return JSON.parse(localStorage.getItem(key)) || []; }
   catch { return []; }
 }
-function setStore(key, val) { localStorage.setItem(key, JSON.stringify(val)); }
+function setLocalStore(key, val) { localStorage.setItem(key, JSON.stringify(val)); }
+
+function getStore(key) {
+  if (STATE.backendConnected) {
+    if (key === KEYS.items) return STATE.items;
+    if (key === KEYS.claims) return STATE.claims;
+    if (key === KEYS.users) return STATE.users;
+  }
+  return getLocalStore(key);
+}
+
+function setStore(key, val) {
+  if (key === KEYS.items) STATE.items = val;
+  if (key === KEYS.claims) STATE.claims = val;
+  if (key === KEYS.users) STATE.users = val;
+  setLocalStore(key, val);
+}
+
 function getCurrentUser() {
   try { return JSON.parse(localStorage.getItem(KEYS.currentUser)) || null; }
   catch { return null; }
 }
-function setCurrentUser(user) {
+
+function setCurrentUser(user, token) {
   localStorage.setItem(KEYS.currentUser, user ? JSON.stringify(user) : null);
+  if (token !== undefined) {
+    if (token) localStorage.setItem(KEYS.token, token);
+    else localStorage.removeItem(KEYS.token);
+  }
+}
+
+function getAuthToken() {
+  return localStorage.getItem(KEYS.token) || '';
+}
+
+async function apiRequest(path, options = {}) {
+  const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
+  const token = getAuthToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+async function syncFromBackend() {
+  if (window.location.protocol === 'file:') {
+    STATE.backendConnected = false;
+    updateDbBadge();
+    return false;
+  }
+  try {
+    const health = await apiRequest('/api/health');
+    if (!health.ok) throw new Error('DB unavailable');
+    const data = await apiRequest('/api/bootstrap');
+    STATE.backendConnected = true;
+    STATE.items = data.items || [];
+    STATE.claims = data.claims || [];
+    STATE.users = data.users || [];
+    updateDbBadge();
+    return true;
+  } catch {
+    STATE.backendConnected = false;
+    updateDbBadge();
+    return false;
+  }
+}
+
+function updateDbBadge() {
+  const badge = document.getElementById('dbStatusBadge');
+  if (!badge) return;
+  if (STATE.backendConnected) {
+    badge.textContent = '🐘 PostgreSQL Live';
+    badge.className = 'db-badge db-online';
+    badge.title = 'Connected to PostgreSQL database';
+  } else {
+    badge.textContent = '💾 Local Demo';
+    badge.className = 'db-badge db-offline';
+    badge.title = 'Backend not running — using browser fallback';
+  }
 }
 
 // =============================================
@@ -52,19 +148,19 @@ function updateThemeIcon(theme) {
 }
 
 // =============================================
-//  SEED DATA (Using Official Campus Blocks)
+//  OFFLINE FALLBACK SEED DATA
 // =============================================
 function seedData() {
-  if (!getStore(KEYS.users).length) {
+  if (!getLocalStore(KEYS.users).length) {
     const users = [
       { id: 'u1', name: 'Admin (Security / Student Desk)', email: 'admin@campus.edu', password: 'admin123', role: 'admin', dept: 'Admin Block', createdAt: '2026-10-01' },
       { id: 'u2', name: 'Campus Student', email: 'student@campus.edu', password: 'pass1234', role: 'user', dept: 'IT Block', createdAt: '2026-10-10' },
       { id: 'u3', name: 'Faculty Member', email: 'faculty@campus.edu', password: 'pass1234', role: 'user', dept: 'Mechanical Block', createdAt: '2026-10-11' },
     ];
-    setStore(KEYS.users, users);
+    setLocalStore(KEYS.users, users);
   }
 
-  if (!getStore(KEYS.items).length) {
+  if (!getLocalStore(KEYS.items).length) {
     const items = [
       {
         id: 'i1', type: 'Lost', status: 'Open', category: 'Electronics',
@@ -127,10 +223,10 @@ function seedData() {
         contact: 'student@campus.edu', phone: '9876543210', photo: '', reportedBy: 'u2', isUrgent: true, createdAt: '2026-11-18',
       }
     ];
-    setStore(KEYS.items, items);
+    setLocalStore(KEYS.items, items);
   }
 
-  if (!getStore(KEYS.claims).length) {
+  if (!getLocalStore(KEYS.claims).length) {
     const claims = [
       {
         id: 'c1', itemId: 'i3', userId: 'u2', userName: 'Campus Student',
@@ -138,7 +234,7 @@ function seedData() {
         phone: '9876543210', status: 'Pending', submittedAt: '2026-11-15',
       },
     ];
-    setStore(KEYS.claims, claims);
+    setLocalStore(KEYS.claims, claims);
   }
 }
 
@@ -183,7 +279,6 @@ function showPage(page) {
   previousPage = currentPage;
   currentPage = page;
 
-  // Close mobile nav
   document.getElementById('navLinks')?.classList.remove('open');
 
   if (page === 'home') renderHome();
@@ -196,7 +291,6 @@ function showPage(page) {
 
 function goBack() { showPage(previousPage || 'browse'); }
 
-// Hamburger listener
 document.getElementById('hamburger')?.addEventListener('click', () => {
   document.getElementById('navLinks')?.classList.toggle('open');
 });
@@ -204,13 +298,31 @@ document.getElementById('hamburger')?.addEventListener('click', () => {
 // =============================================
 //  AUTH
 // =============================================
-function login(e) {
+async function login(e) {
   e.preventDefault();
   const email = document.getElementById('loginEmail').value.trim();
   const password = document.getElementById('loginPassword').value;
+
+  if (STATE.backendConnected) {
+    try {
+      const { user, token } = await apiRequest('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ email, password }),
+      });
+      setCurrentUser(user, token);
+      await syncFromBackend();
+      updateNavAuth(user);
+      showToast(`Welcome back, ${user.name.split(' ')[0]}! 👋`, 'success');
+      showPage('home');
+      return;
+    } catch (err) {
+      showError('loginError', err.message);
+      return;
+    }
+  }
+
   const users = getStore(KEYS.users);
   const user = users.find(u => u.email.toLowerCase() === email.toLowerCase() && u.password === password);
-
   if (!user) {
     showError('loginError', 'Invalid email or password.');
     return;
@@ -222,12 +334,30 @@ function login(e) {
   showPage('home');
 }
 
-function register(e) {
+async function register(e) {
   e.preventDefault();
   const name = document.getElementById('regName').value.trim();
   const email = document.getElementById('regEmail').value.trim();
   const dept = document.getElementById('regDept').value;
   const password = document.getElementById('regPassword').value;
+
+  if (STATE.backendConnected) {
+    try {
+      const { user, token } = await apiRequest('/api/auth/register', {
+        method: 'POST',
+        body: JSON.stringify({ name, email, dept, password }),
+      });
+      setCurrentUser(user, token);
+      await syncFromBackend();
+      updateNavAuth(user);
+      showToast(`Account registered in PostgreSQL for ${name}! 🎉`, 'success');
+      showPage('home');
+      return;
+    } catch (err) {
+      showError('regError', err.message);
+      return;
+    }
+  }
 
   const users = getStore(KEYS.users);
   if (users.find(u => u.email.toLowerCase() === email.toLowerCase())) {
@@ -246,8 +376,9 @@ function register(e) {
   showPage('home');
 }
 
-function logout() {
-  setCurrentUser(null);
+async function logout() {
+  setCurrentUser(null, null);
+  if (STATE.backendConnected) await syncFromBackend();
   updateNavAuth(null);
   showToast('Logged out successfully.', 'info');
   showPage('home');
@@ -259,6 +390,7 @@ function updateNavAuth(user) {
   const adminNavItem = document.getElementById('adminNavItem');
   const userName = document.getElementById('userName');
   const userAvatar = document.getElementById('userAvatar');
+  const contactField = document.getElementById('itemContact');
 
   if (user) {
     if (authBtn) authBtn.style.display = 'none';
@@ -266,6 +398,7 @@ function updateNavAuth(user) {
     if (userName) userName.textContent = user.name.split(' ')[0];
     if (userAvatar) userAvatar.textContent = user.name[0].toUpperCase();
     if (adminNavItem) adminNavItem.style.display = user.role === 'admin' ? '' : 'none';
+    if (contactField && !contactField.value) contactField.value = user.email;
   } else {
     if (authBtn) authBtn.style.display = '';
     if (logoutBtn) logoutBtn.style.display = 'none';
@@ -300,7 +433,6 @@ function renderHome() {
   if (statOpen) statOpen.textContent = items.filter(i => i.status === 'Open').length;
   if (statClaims) statClaims.textContent = claims.filter(c => c.status === 'Approved').length;
 
-  // Urgent Banner
   const urgentCount = items.filter(i => i.isUrgent && i.status !== 'Returned').length;
   const strip = document.getElementById('urgentStrip');
   const stripText = document.getElementById('urgentAlertText');
@@ -460,7 +592,6 @@ function showDetail(id) {
     ? `<div class="detail-image"><img src="${item.photo}" alt="${escHtml(item.name)}" /></div>`
     : `<div class="detail-image" style="font-size:7rem; height:240px;">${categoryIcon(item.category)}</div>`;
 
-  // WhatsApp Share button
   const shareText = encodeURIComponent(`*🚨 Campus Lost & Found Alert*\nItem: ${item.name}\nType: ${item.type}\nLocation: ${item.location}\nDate: ${item.date}\nCheck Campus Lost & Found Community Portal`);
   const shareButtonsEl = document.getElementById('detailShareButtons');
   if (shareButtonsEl) {
@@ -480,7 +611,7 @@ function showDetail(id) {
     actionBtns += `<button class="btn btn-primary btn-lg" onclick="openClaimModal('${item.id}')">${claimBtnText}</button>`;
   }
   if (userHasClaim) {
-    const statusNote = userHasClaim.status === 'Rejected' 
+    const statusNote = userHasClaim.status === 'Rejected'
       ? '<div style="background:#fee2e2; border:1.5px solid #fca5a5; color:#991b1b; padding:.65rem 1rem; border-radius:8px; font-size:.85rem; font-weight:600; margin-top:.5rem;">❌ Claim Rejected: The finder or administrator verified that the private proof does not match this item.</div>'
       : (userHasClaim.status === 'Approved'
         ? '<div style="background:#dcfce7; border:1.5px solid #86efac; color:#166534; padding:.65rem 1rem; border-radius:8px; font-size:.85rem; font-weight:600; margin-top:.5rem;">🎉 Claim Verified! Your ownership proof was approved. Click the button below to view your official Handover Slip.</div>'
@@ -512,7 +643,6 @@ function showDetail(id) {
     `;
   }
 
-  // Incoming claims for the finder/owner of this post
   let ownerClaimsHtml = '';
   if (isOwner || isAdmin) {
     const itemClaims = claims.filter(c => c.itemId === id);
@@ -711,7 +841,7 @@ function removePhoto() {
   if (input) input.value = '';
 }
 
-function submitReport(e) {
+async function submitReport(e) {
   e.preventDefault();
   const user = getCurrentUser();
   if (!user) { showPage('login'); return; }
@@ -724,6 +854,28 @@ function submitReport(e) {
   const contact = document.getElementById('itemContact').value.trim();
   const phone = document.getElementById('itemPhone').value.trim();
   const isUrgent = document.getElementById('itemIsUrgent')?.checked || false;
+
+  if (STATE.backendConnected) {
+    try {
+      await apiRequest('/api/items', {
+        method: 'POST',
+        body: JSON.stringify({
+          type: reportType, category, name, location, date, desc, contact, phone,
+          photo: photoBase64 || '', isUrgent,
+        }),
+      });
+      await syncFromBackend();
+      document.getElementById('reportForm').reset();
+      removePhoto();
+      setReportType('Lost');
+      showToast('Item saved to PostgreSQL database! 🎉', 'success');
+      showPage('browse');
+      return;
+    } catch (err) {
+      showToast(err.message, 'error');
+      return;
+    }
+  }
 
   const newItem = {
     id: genId(), type: reportType, status: 'Open',
@@ -766,7 +918,7 @@ function closeModal(id) {
   document.getElementById(id)?.classList.remove('open');
 }
 
-function submitClaim(e) {
+async function submitClaim(e) {
   e.preventDefault();
   const user = getCurrentUser();
   if (!user) { showPage('login'); return; }
@@ -774,6 +926,23 @@ function submitClaim(e) {
   const itemId = document.getElementById('claimItemId').value;
   const proof = document.getElementById('claimProof').value.trim();
   const phone = document.getElementById('claimPhone').value.trim();
+
+  if (STATE.backendConnected) {
+    try {
+      await apiRequest('/api/claims', {
+        method: 'POST',
+        body: JSON.stringify({ itemId, proof, phone }),
+      });
+      await syncFromBackend();
+      closeModal('claimModal');
+      showToast('Claim saved to PostgreSQL for verification! 🛡️', 'success');
+      showDetail(itemId);
+      return;
+    } catch (err) {
+      showToast(err.message, 'error');
+      return;
+    }
+  }
 
   const claims = getStore(KEYS.claims);
   if (claims.find(c => c.itemId === itemId && c.userId === user.id)) {
@@ -904,7 +1073,6 @@ function renderMyClaims() {
     }).join('');
   }
 
-  // Render My Reports
   const myReports = items.filter(i => i.reportedBy === user.id);
   const repEl = document.getElementById('myReportsContent');
   if (repEl) {
@@ -915,7 +1083,7 @@ function renderMyClaims() {
         <div class="items-grid">
           ${myReports.map(item => {
             const pendingClaimsCount = claims.filter(c => c.itemId === item.id && c.status === 'Pending').length;
-            const badgeHtml = pendingClaimsCount > 0 
+            const badgeHtml = pendingClaimsCount > 0
               ? `<div style="background:#fef3c7; border:1px solid #f59e0b; color:#92400e; padding:.4rem .8rem; border-radius:6px; font-size:.82rem; font-weight:700; margin-top:.5rem;">🔔 ${pendingClaimsCount} Pending Claim to Review! Click to check proof.</div>`
               : '';
             return `
@@ -1080,12 +1248,30 @@ function renderAdminStats() {
 
   <div class="guidelines-card">
     <h3>🌍 SDG Audit Summary (Institutional Transparency)</h3>
+    <p>• <strong>Database Engine:</strong> ${STATE.backendConnected ? '🐘 Live PostgreSQL Relational Database' : '💾 Local Browser Fallback Mode'}</p>
     <p>• <strong>SDG 11:</strong> Average recovery resolution cycle maintained within 48 hours for academic materials.</p>
     <p>• <strong>SDG 16:</strong> 100% of released items verified through confidential proof logs and digital acknowledgment slips.</p>
   </div>`;
 }
 
-function adminChangeStatus(itemId, status) {
+async function adminChangeStatus(itemId, status) {
+  if (STATE.backendConnected) {
+    try {
+      await apiRequest(`/api/items/${itemId}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+      await syncFromBackend();
+      showToast(`Status updated to "${status}" in PostgreSQL`, 'success');
+      if (currentPage === 'admin') renderAdmin();
+      if (currentPage === 'detail') showDetail(itemId);
+      return;
+    } catch (err) {
+      showToast(err.message, 'error');
+      return;
+    }
+  }
+
   const items = getStore(KEYS.items);
   const idx = items.findIndex(i => i.id === itemId);
   if (idx !== -1) {
@@ -1097,36 +1283,71 @@ function adminChangeStatus(itemId, status) {
   }
 }
 
-function adminDeleteItem(itemId) {
+async function adminDeleteItem(itemId) {
   if (!confirm('Are you sure you want to delete this campus report?')) return;
+  if (STATE.backendConnected) {
+    try {
+      await apiRequest(`/api/items/${itemId}`, { method: 'DELETE' });
+      await syncFromBackend();
+      showToast('Report removed from PostgreSQL.', 'info');
+      renderAdmin();
+      return;
+    } catch (err) {
+      showToast(err.message, 'error');
+      return;
+    }
+  }
   const items = getStore(KEYS.items).filter(i => i.id !== itemId);
   setStore(KEYS.items, items);
   showToast('Report removed from records.', 'info');
   renderAdmin();
 }
 
-function adminApproveClaim(claimId) {
+async function adminApproveClaim(claimId) {
+  if (STATE.backendConnected) {
+    try {
+      await apiRequest(`/api/claims/${claimId}/approve`, { method: 'POST' });
+      await syncFromBackend();
+      showToast('Claim approved in PostgreSQL! Item marked as RETURNED.', 'success');
+      renderAdmin();
+      return;
+    } catch (err) {
+      showToast(err.message, 'error');
+      return;
+    }
+  }
+
   const claims = getStore(KEYS.claims);
   const idx = claims.findIndex(c => c.id === claimId);
   if (idx !== -1) {
     const itemId = claims[idx].itemId;
     claims[idx].status = 'Approved';
-
-    // Auto-reject any other competing claims on this item
     claims.forEach((c, i) => {
       if (c.itemId === itemId && c.id !== claimId && c.status === 'Pending') {
         claims[i].status = 'Rejected';
       }
     });
-
     setStore(KEYS.claims, claims);
-    adminChangeStatus(itemId, 'Returned');
+    await adminChangeStatus(itemId, 'Returned');
     showToast('Claim approved! Competing claims rejected. Item marked as RETURNED.', 'success');
     renderAdmin();
   }
 }
 
-function adminRejectClaim(claimId) {
+async function adminRejectClaim(claimId) {
+  if (STATE.backendConnected) {
+    try {
+      await apiRequest(`/api/claims/${claimId}/reject`, { method: 'POST' });
+      await syncFromBackend();
+      showToast('Claim rejected in PostgreSQL.', 'error');
+      renderAdmin();
+      return;
+    } catch (err) {
+      showToast(err.message, 'error');
+      return;
+    }
+  }
+
   const claims = getStore(KEYS.claims);
   const idx = claims.findIndex(c => c.id === claimId);
   if (idx !== -1) {
@@ -1134,29 +1355,38 @@ function adminRejectClaim(claimId) {
     claims[idx].status = 'Rejected';
     setStore(KEYS.claims, claims);
     const remaining = claims.filter(c => c.itemId === itemId && c.status === 'Pending');
-    if (!remaining.length) adminChangeStatus(itemId, 'Open');
+    if (!remaining.length) await adminChangeStatus(itemId, 'Open');
     showToast('Claim rejected.', 'error');
     renderAdmin();
   }
 }
 
-function ownerApproveClaim(claimId) {
+async function ownerApproveClaim(claimId) {
+  if (STATE.backendConnected) {
+    try {
+      const res = await apiRequest(`/api/claims/${claimId}/approve`, { method: 'POST' });
+      await syncFromBackend();
+      showToast('Claim verified & accepted in PostgreSQL! Item marked as Returned. 🎉', 'success');
+      showDetail(res.itemId);
+      return;
+    } catch (err) {
+      showToast(err.message, 'error');
+      return;
+    }
+  }
+
   const claims = getStore(KEYS.claims);
   const idx = claims.findIndex(c => c.id === claimId);
   if (idx !== -1) {
     const itemId = claims[idx].itemId;
     claims[idx].status = 'Approved';
-
-    // Auto-reject any other competing claims on this item
     claims.forEach((c, i) => {
       if (c.itemId === itemId && c.id !== claimId && c.status === 'Pending') {
         claims[i].status = 'Rejected';
       }
     });
-
     setStore(KEYS.claims, claims);
 
-    // Update item status to Returned
     const items = getStore(KEYS.items);
     const itemIdx = items.findIndex(i => i.id === itemId);
     if (itemIdx !== -1) {
@@ -1169,7 +1399,20 @@ function ownerApproveClaim(claimId) {
   }
 }
 
-function ownerRejectClaim(claimId) {
+async function ownerRejectClaim(claimId) {
+  if (STATE.backendConnected) {
+    try {
+      const res = await apiRequest(`/api/claims/${claimId}/reject`, { method: 'POST' });
+      await syncFromBackend();
+      showToast('Claim rejected. Item remains open for legitimate owner.', 'info');
+      showDetail(res.itemId);
+      return;
+    } catch (err) {
+      showToast(err.message, 'error');
+      return;
+    }
+  }
+
   const claims = getStore(KEYS.claims);
   const idx = claims.findIndex(c => c.id === claimId);
   if (idx !== -1) {
@@ -1177,7 +1420,6 @@ function ownerRejectClaim(claimId) {
     claims[idx].status = 'Rejected';
     setStore(KEYS.claims, claims);
 
-    // If no other pending claims, reset item to Open
     const remaining = claims.filter(c => c.itemId === itemId && c.status === 'Pending');
     if (!remaining.length) {
       const items = getStore(KEYS.items);
@@ -1193,8 +1435,24 @@ function ownerRejectClaim(claimId) {
   }
 }
 
-function ownerMarkReturned(itemId) {
+async function ownerMarkReturned(itemId) {
   if (!confirm('Mark this item as successfully returned and close the report?')) return;
+  if (STATE.backendConnected) {
+    try {
+      await apiRequest(`/api/items/${itemId}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: 'Returned' }),
+      });
+      await syncFromBackend();
+      showToast('Report closed in PostgreSQL and marked as Returned! ✅', 'success');
+      showDetail(itemId);
+      return;
+    } catch (err) {
+      showToast(err.message, 'error');
+      return;
+    }
+  }
+
   const items = getStore(KEYS.items);
   const itemIdx = items.findIndex(i => i.id === itemId);
   if (itemIdx !== -1) {
@@ -1205,8 +1463,21 @@ function ownerMarkReturned(itemId) {
   }
 }
 
-function deleteItem(itemId) {
+async function deleteItem(itemId) {
   if (!confirm('Are you sure you want to delete your item report?')) return;
+  if (STATE.backendConnected) {
+    try {
+      await apiRequest(`/api/items/${itemId}`, { method: 'DELETE' });
+      await syncFromBackend();
+      showToast('Your report has been deleted from PostgreSQL.', 'info');
+      showPage('browse');
+      return;
+    } catch (err) {
+      showToast(err.message, 'error');
+      return;
+    }
+  }
+
   const items = getStore(KEYS.items).filter(i => i.id !== itemId);
   setStore(KEYS.items, items);
   showToast('Your report has been deleted.', 'info');
@@ -1284,12 +1555,14 @@ function escHtml(str) {
 // =============================================
 //  INITIALIZATION
 // =============================================
-(function init() {
+(async function init() {
   initTheme();
   const dateInp = document.getElementById('itemDate');
   if (dateInp) dateInp.value = today();
 
   seedData();
+  await syncFromBackend();
+
   const user = getCurrentUser();
   if (user) {
     updateNavAuth(user);
