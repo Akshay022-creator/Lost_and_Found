@@ -4,9 +4,13 @@
 
 'use strict';
 
-require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
+const dotenv = require('dotenv');
+if (fs.existsSync(path.join(__dirname, '.env.local'))) {
+  dotenv.config({ path: path.join(__dirname, '.env.local') });
+}
+dotenv.config({ path: path.join(__dirname, '.env') });
 const express = require('express');
 const cors = require('cors');
 const bcrypt = require('bcryptjs');
