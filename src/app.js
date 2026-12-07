@@ -89,7 +89,7 @@ async function apiRequest(path, options = {}) {
 }
 
 async function syncFromBackend() {
-  if (window.location.protocol === 'file:') {
+  if (!API_BASE && window.location.protocol === 'file:') {
     STATE.backendConnected = false;
     updateDbBadge();
     return false;
@@ -97,6 +97,10 @@ async function syncFromBackend() {
   try {
     const health = await apiRequest('/api/health');
     if (!health.ok) throw new Error('DB unavailable');
+    // Clear stale offline demo session if no JWT token is present
+    if (getCurrentUser() && !getAuthToken()) {
+      setCurrentUser(null, null);
+    }
     const data = await apiRequest('/api/bootstrap');
     STATE.backendConnected = true;
     STATE.items = data.items || [];
